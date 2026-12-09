@@ -111,12 +111,13 @@ threat-risk/
 ├── app/                  panel Streamlit
 │   ├── Start.py          strona startowa
 │   ├── baza.py           wspólne połączenie z Neo4j
-│   └── pages/            wyszukiwarka, ranking, graf
+│   └── pages/            wyszukiwarka, ranking, graf, analiza strony
 ├── src/
 │   ├── ingest/           pobieranie danych (NVD, EPSS/KEV, ThreatFox, OTX)
 │   ├── extract/          ekstrakcja encji (regex, słownik, spaCy) i jej ocena
 │   ├── model/            klasyfikator: TF-IDF, DistilBERT, porównanie
 │   ├── risk/             ryzyko CVE, reputacja IoC, ocena algorytmu
+│   ├── scan/             pasywna analiza struktury stron WWW
 │   └── db/               ładowanie danych i wyników do Neo4j
 ├── tests/                testy jednostkowe (pytest)
 ├── figures/              wykresy do sprawozdania
