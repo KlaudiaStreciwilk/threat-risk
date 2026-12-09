@@ -1,4 +1,7 @@
 """Testy pasywnej analizy strony – na sztucznych odpowiedziach, bez połączenia z siecią."""
+import pandas as pd
+import pytest
+
 from src.scan.pasywna import analizuj_odpowiedz, normalizuj_adres
 
 BEZPIECZNE_NAGLOWKI = {
@@ -73,3 +76,44 @@ def test_wordpress_z_meta_generator():
 def test_normalizacja_adresu():
     assert normalizuj_adres("przyklad.pl") == "https://przyklad.pl"
     assert normalizuj_adres(" http://a.pl/x ") == "http://a.pl/x"
+
+
+# ==================== Reputacja domeny z publicznych baz ====================
+from datetime import datetime, timezone  # noqa: E402
+
+from src.scan.bazy_publiczne import host_z_adresu, reputacja_z_zgloszen  # noqa: E402
+
+
+def zgloszenie(zrodlo="ThreatFox", pewnosc=1.0, aktor=False, malware=True, nr=1, dni=0):
+    teraz = datetime.now(timezone.utc) - pd.Timedelta(days=dni)
+    return {"zrodlo": zrodlo, "report_id": f"{zrodlo}-{nr}", "pewnosc": pewnosc,
+            "aktor": aktor, "malware": malware, "data": teraz.isoformat()}
+
+
+def test_brak_zgloszen_to_brak_reputacji():
+    assert reputacja_z_zgloszen("czysta.pl", [], False) is None
+
+
+def test_dwa_zrodla_podnosza_reputacje():
+    jedno = reputacja_z_zgloszen("zla.pl", [zgloszenie()], False)["reputacja"]
+    dwa = reputacja_z_zgloszen("zla.pl", [zgloszenie(), zgloszenie("OTX", 0.7)], False)["reputacja"]
+    assert dwa > jedno
+
+
+def test_popularna_domena_dostaje_kare():
+    z = [zgloszenie(), zgloszenie("OTX", 0.7)]
+    zwykla = reputacja_z_zgloszen("zla.pl", z, False)["reputacja"]
+    popularna = reputacja_z_zgloszen("booking.com", z, True)["reputacja"]
+    assert popularna == pytest.approx(zwykla * 0.2, abs=0.1)
+
+
+def test_stare_zgloszenie_slabnie():
+    swieze = reputacja_z_zgloszen("zla.pl", [zgloszenie(dni=0)], False)["reputacja"]
+    stare = reputacja_z_zgloszen("zla.pl", [zgloszenie(dni=28)], False)["reputacja"]
+    # po dwóch okresach połowicznego zaniku świeżość spada z 1 do 0,625
+    assert stare == pytest.approx(swieze * 0.625, abs=0.2)
+
+
+def test_host_z_adresu():
+    assert host_z_adresu("https://Sub.Strona.pl/logowanie?x=1") == "sub.strona.pl"
+    assert host_z_adresu("strona.pl") == "strona.pl"

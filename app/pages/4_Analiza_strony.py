@@ -7,8 +7,10 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # katalog projektu, żeby działał import src
 from src.scan.pasywna import analizuj  # noqa: E402
+from src.scan.bazy_publiczne import sprawdz  # noqa: E402
+from src.risk.ioc_reputation import popularne_domeny  # noqa: E402
 
-from baza import zapytanie, polaczenie  # noqa: E402
+from baza import zapytanie, polaczenie, etykieta_poziomu  # noqa: E402
 
 st.set_page_config(page_title="Analiza strony", page_icon="🧭", layout="wide")
 
@@ -26,6 +28,64 @@ def czy_baza_dziala():
 @st.cache_data(ttl=300, show_spinner=False)
 def analiza(adres):
     return analizuj(adres)
+
+
+@st.cache_resource(show_spinner="Wczytuję listę popularnych domen (Tranco)...")
+def popularne():
+    return popularne_domeny()
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def bazy(adres):
+    return sprawdz(adres, popularne())
+
+
+def pokaz_bazy(b):
+    """Sekcja: czy domena występuje w publicznych bazach zagrożeń i jaka jest jej reputacja."""
+    st.markdown("#### Publiczne bazy zagrożeń")
+    st.caption(f"Sprawdzana domena: `{b['host']}`. Zapytania idą tylko do ThreatFox, URLhaus i OTX, nie do strony.")
+    for baza, blad in b["bledy"].items():
+        st.warning(f"{baza}: nie udało się sprawdzić ({blad})")
+
+    rep = b["reputacja"]
+    uh = b["urlhaus"] or {}
+    k = st.columns(4)
+    k[0].metric("Reputacja zagrożenia", f"{rep['reputacja']:.1f} / 100" if rep else "0 / 100")
+    k[1].metric("Poziom", etykieta_poziomu(rep["poziom"]) if rep else "brak zgłoszeń")
+    k[2].metric("Zgłoszenia (ThreatFox + OTX)", len(b["zgloszenia"]))
+    k[3].metric("Adresy z malware (URLhaus)", uh.get("adresy", 0))
+
+    if not b["zgloszenia"] and not uh.get("znaleziono"):
+        st.success("Domeny nie ma w żadnej z baz. To nie gwarancja bezpieczeństwa – tylko brak zgłoszeń.")
+    if b["popularna_domena"]:
+        st.info("Domena jest w 100 000 najpopularniejszych stron świata (Tranco) – wynik obniżony (×0,2), "
+                "bo zwykle pojawia się w raportach jako podszywana marka, a nie jako źródło ataku.")
+    if b["otx_zaufanie"]:
+        st.info("OTX oznacza tę domenę jako zaufaną: " + ", ".join(sorted(set(filter(None, b["otx_zaufanie"])))))
+    if uh.get("czarne_listy"):
+        st.error("Domena jest na czarnych listach: " + ", ".join(uh["czarne_listy"]))
+    if uh.get("aktywne"):
+        st.error(f"URLhaus: {uh['aktywne']} adresów z tej domeny nadal rozsyła malware.")
+    if uh.get("link"):
+        st.markdown(f"[Wpis w URLhaus]({uh['link']})")
+
+    if rep:
+        st.markdown("##### Dlaczego taki wynik?")
+        st.dataframe(pd.DataFrame([
+            ("Pewność zgłoszenia", rep["s_pewnosc"], "najwyższa pewność z ThreatFox (dla OTX przyjęto 0,7)"),
+            ("Powiązania", rep["s_powiazania"], "1 = grupa APT, 0,7 = znane malware, 0 = brak"),
+            ("Częstotliwość zgłoszeń", rep["s_czestosc"], "rośnie z liczbą raportów, maksimum przy 10"),
+            ("Potwierdzenie przez 2 źródła", rep["s_zrodla"], "zgłoszona niezależnie w ThreatFox i OTX"),
+            ("Świeżość", rep["swiezosc"], f"ostatnie zgłoszenie {int(rep['dni_od_zgloszenia'])} dni temu"),
+            ("Kara za popularną domenę", 0.2 if rep["popularna_domena"] else 1.0, "mnożnik: 0,2 lub 1"),
+        ], columns=["Składnik", "Wartość", "Co oznacza"]), hide_index=True, width="stretch",
+            column_config={"Wartość": st.column_config.ProgressColumn(min_value=0, max_value=1, format="%.2f")})
+
+        st.dataframe(pd.DataFrame(b["zgloszenia"])[["zrodlo", "data", "opis", "malware_nazwa", "link"]]
+                     .rename(columns={"zrodlo": "Źródło", "data": "Data", "opis": "Opis",
+                                      "malware_nazwa": "Malware", "link": "Link"}),
+                     hide_index=True, width="stretch",
+                     column_config={"Link": st.column_config.LinkColumn(display_text="otwórz")})
 
 
 def cve_dla_produktow(produkty):
@@ -72,21 +132,26 @@ if start:
     if not adresy:
         st.warning("Wpisz co najmniej jeden adres.")
         st.stop()
-    with st.spinner("Pobieram strony..."):
+    with st.spinner("Pobieram strony i sprawdzam publiczne bazy..."):
         st.session_state["wyniki"] = [analiza(a) for a in adresy]
+        st.session_state["bazy"] = [bazy(a) for a in adresy]
 
 wyniki = st.session_state.get("wyniki")
 if not wyniki:
     st.stop()
+wyniki_baz = st.session_state["bazy"]
 
 # ============================ Porównanie ============================
 st.subheader("Porównanie")
 wiersze = []
-for w in wyniki:
+for w, b in zip(wyniki, wyniki_baz):
     zlicz = {k: sum(p.waga == k for p in w.problemy) for k in IKONY_WAG}
+    rep = b["reputacja"]
     wiersze.append({
         "Strona": w.adres_koncowy or w.adres,
-        "Ocena (0–100)": ocena_slownie(w.ocena),
+        "Ocena konfiguracji (0–100)": ocena_slownie(w.ocena),
+        "Reputacja zagrożenia (0–100)": f"{etykieta_poziomu(rep['poziom'])} {rep['reputacja']:.0f}" if rep else "brak zgłoszeń",
+        "Czarne listy": ", ".join(b["urlhaus"]["czarne_listy"]) if b["urlhaus"] and b["urlhaus"]["czarne_listy"] else "–",
         "HTTPS": "–" if w.blad else ("✅" if w.adres_koncowy.startswith("https://") else "❌"),
         "🔴 wysokie": zlicz["wysokie"],
         "🟠 średnie": zlicz["średnie"],
@@ -95,19 +160,26 @@ for w in wyniki:
         "Uwagi": w.blad or "",
     })
 st.dataframe(pd.DataFrame(wiersze), hide_index=True, width="stretch")
-st.caption("Ocena: 100 minus punkty za problemy (wysokie 15, średnie 8, niskie 3). Im wyżej, tym lepiej.")
+st.caption("**Ocena konfiguracji** – jak dobrze strona jest zabezpieczona (100 minus punkty za problemy: "
+           "wysokie 15, średnie 8, niskie 3); im wyżej, tym lepiej. **Reputacja zagrożenia** – jak bardzo "
+           "domena jest podejrzana według publicznych baz; im wyżej, tym gorzej.")
 
 # ============================ Szczegóły ============================
 baza_ok = czy_baza_dziala()
+if not popularne():
+    st.warning("Nie wczytano listy popularnych domen (Tranco) – znane, legalne strony mogą dostać zawyżoną reputację.")
 zakladki = st.tabs([(w.adres_koncowy or w.adres)[:40] for w in wyniki])
-for zakladka, w in zip(zakladki, wyniki):
+for zakladka, w, b in zip(zakladki, wyniki, wyniki_baz):
     with zakladka:
+        pokaz_bazy(b)
+        st.divider()
+        st.markdown("### Struktura strony")
         if w.blad:
             st.error(f"Nie udało się pobrać strony: {w.blad}")
             continue
 
         k1, k2, k3 = st.columns(3)
-        k1.metric("Ocena", w.ocena)
+        k1.metric("Ocena konfiguracji", w.ocena)
         k2.metric("Kod odpowiedzi", w.status)
         k3.metric("Znalezione problemy", len(w.problemy))
 

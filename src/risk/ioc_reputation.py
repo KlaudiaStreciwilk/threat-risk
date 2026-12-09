@@ -11,8 +11,9 @@ import tldextract
 
 from src.extract.build_dictionary import oczysc_nazwe
 
-RAW_DIR = "data/raw"
-PROC_DIR = "data/processed"
+_PROJEKT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+RAW_DIR = os.path.join(_PROJEKT, "data", "raw")
+PROC_DIR = os.path.join(_PROJEKT, "data", "processed")
 
 # ===== Parametry algorytmu =====
 WAGI_RDZENIA = {"pewnosc": 0.5, "powiazania": 0.5}
@@ -141,6 +142,19 @@ def oblicz_reputacje():
         ostatnio=("data", "max"),
     ).reset_index()
 
+    # Kara tylko dla SAMEJ popularnej domeny lub jej strony głównej (booking.com, https://booking.com/),
+    # a nie dla subdomen na darmowych serwisach (evil.mooo.com) ani konkretnych linków (github.com/.../malware.zip)
+    popularne = popularne_domeny()
+    df["domena_glowna"] = [domena_glowna(host(t, v)) for t, v in zip(df["type"], df["value"])]
+    df["popularna_domena"] = [czy_ukarac(t, v, popularne) for t, v in zip(df["type"], df["value"])]
+    return ocen(df)
+
+
+def ocen(df):
+    """Wzór reputacji. Wejście – po jednym wierszu na IoC, kolumny: pewnosc, aktor, malware,
+    n_zgloszen, n_zrodel, ostatnio, popularna_domena. Używany też przy sprawdzaniu strony na żywo."""
+    df = df.copy()
+
     # Rdzeń
     df["s_pewnosc"] = df["pewnosc"]
     df["s_powiazania"] = np.select([df["aktor"], df["malware"]], [POW_AKTOR, POW_MALWARE], 0.0)
@@ -153,14 +167,9 @@ def oblicz_reputacje():
 
     # Świeżość
     teraz = pd.Timestamp.now(tz="UTC")
-    df["dni_od_zgloszenia"] = (teraz - df["ostatnio"]).dt.days.clip(lower=0).fillna(60)
+    df["dni_od_zgloszenia"] = (teraz - pd.to_datetime(df["ostatnio"], utc=True)).dt.days.clip(lower=0).fillna(60)
     df["swiezosc"] = 0.5 + 0.5 * 0.5 ** (df["dni_od_zgloszenia"] / POLOWICZNY_ZANIK_DNI)
 
-    # Kara tylko dla SAMEJ popularnej domeny lub jej strony głównej (booking.com, https://booking.com/),
-    # a nie dla subdomen na darmowych serwisach (evil.mooo.com) ani konkretnych linków (github.com/.../malware.zip)
-    popularne = popularne_domeny()
-    df["domena_glowna"] = [domena_glowna(host(t, v)) for t, v in zip(df["type"], df["value"])]
-    df["popularna_domena"] = [czy_ukarac(t, v, popularne) for t, v in zip(df["type"], df["value"])]
     kara = np.where(df["popularna_domena"], KARA_POPULARNA_DOMENA, 1.0)
 
     wynik = np.minimum(1, rdzen * wzmocnienie / NORMALIZACJA)

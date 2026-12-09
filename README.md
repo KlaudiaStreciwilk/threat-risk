@@ -117,7 +117,7 @@ threat-risk/
 │   ├── extract/          ekstrakcja encji (regex, słownik, spaCy) i jej ocena
 │   ├── model/            klasyfikator: TF-IDF, DistilBERT, porównanie
 │   ├── risk/             ryzyko CVE, reputacja IoC, ocena algorytmu
-│   ├── scan/             pasywna analiza struktury stron WWW
+│   ├── scan/             analiza stron WWW i sprawdzanie w publicznych bazach (opis: docs/analiza_stron.md)
 │   └── db/               ładowanie danych i wyników do Neo4j
 ├── tests/                testy jednostkowe (pytest)
 ├── figures/              wykresy do sprawozdania
