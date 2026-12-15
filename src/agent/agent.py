@@ -11,7 +11,6 @@ from src.agent.tools import NARZEDZIA
 load_dotenv()
 
 # Kolejność prób: najpierw model z .env (albo najnowszy), potem zapasowe
-# Kolejność prób: najpierw model z .env (albo najnowszy), potem zapasowe
 MODELE = list(dict.fromkeys([
     os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
     "gemini-3.7-flash",
@@ -53,6 +52,7 @@ np. „domena zarejestrowana 3 dni temu (RDAP)”.
 """
 
 _NARZEDZIA_PO_NAZWIE = {f.__name__: f for f in NARZEDZIA}
+_ostatni_dzialajacy = None  # model, który ostatnio odpowiedział – od niego zaczynamy następnym razem
 
 
 def _konfiguracja(pozwol_na_narzedzia: bool):
@@ -67,7 +67,8 @@ def _konfiguracja(pozwol_na_narzedzia: bool):
 
 
 def _zapytaj(client, modele, rozmowa, config):
-    """Próbuje kolejnych modeli, gdy któryś jest przeciążony (503) albo wyczerpał limit (429)."""
+    """Próbuje kolejnych modeli, gdy któryś jest wycofany (404), przeciążony (503)
+    albo wyczerpał limit (429)."""
     ostatni_blad = None
     for model in modele:
         try:
@@ -81,12 +82,25 @@ def _zapytaj(client, modele, rozmowa, config):
     raise ostatni_blad
 
 
-def zbadaj_strone(adres: str) -> dict:
-    """Uruchamia agenta. Zwraca raport oraz listę wykonanych kroków."""
-    client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+def zbadaj_strone(adres: str, na_krok=None) -> dict:
+    """Uruchamia agenta. Zwraca raport oraz listę wykonanych kroków.
+    na_krok – opcjonalna funkcja wywoływana po każdym kroku (podgląd na żywo w panelu)."""
+    global _ostatni_dzialajacy
+    client = genai.Client(
+        api_key=os.getenv("GEMINI_API_KEY"),
+        # bez ukrytych ponowień: przy przeciążeniu od razu przechodzimy do zapasowego modelu
+        http_options=types.HttpOptions(
+            retry_options=types.HttpRetryOptions(attempts=1),
+            timeout=60_000,  # maks. 60 s na jedną odpowiedź modelu
+        ),
+    )
     rozmowa = [types.Content(role="user", parts=[types.Part(text=f"Zbadaj stronę: {adres}")])]
     kroki = []
+
     modele = list(MODELE)
+    if _ostatni_dzialajacy in modele:  # zacznij od modelu, który ostatnio zadziałał
+        modele.remove(_ostatni_dzialajacy)
+        modele.insert(0, _ostatni_dzialajacy)
     model = modele[0]
     start_calosci = time.perf_counter()
 
@@ -94,6 +108,7 @@ def zbadaj_strone(adres: str) -> dict:
         ostatni = numer == MAX_KROKOW  # w ostatniej rundzie agent musi już napisać raport
         model, odp = _zapytaj(client, modele, rozmowa, _konfiguracja(not ostatni))
         modele = modele[modele.index(model):]  # dalej zaczynamy od modelu, który zadziałał
+        _ostatni_dzialajacy = model
 
         wywolania = odp.function_calls
         if not wywolania:
@@ -109,6 +124,8 @@ def zbadaj_strone(adres: str) -> dict:
             wynik = f(**argumenty) if f else {"blad": f"nieznane narzędzie {w.name}"}
             kroki.append({"runda": numer + 1, "narzedzie": w.name, "argumenty": argumenty,
                           "wynik": wynik, "czas_s": round(time.perf_counter() - t0, 2)})
+            if na_krok:
+                na_krok(kroki[-1])
             odpowiedzi.append(types.Part.from_function_response(
                 name=w.name, response={"wynik": wynik}))
         rozmowa.append(types.Content(role="user", parts=odpowiedzi))
