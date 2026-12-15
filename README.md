@@ -9,7 +9,8 @@ System:
 - klasyfikuje opisy jako krytyczne zagrożenie lub szum informacyjny,
 - zapisuje zagrożenia i powiązania między nimi w grafowej bazie Neo4j,
 - wylicza dynamiczne ryzyko podatności i reputację wskaźników kompromitacji (0–100),
-- prezentuje wyniki w interaktywnym panelu (Streamlit).
+- prezentuje wyniki w interaktywnym panelu (Streamlit),
+- ocenia dowolną stronę WWW: pasywna analiza zabezpieczeń oraz agent AI (Gemini), który sam wybiera źródła i pisze raport z uzasadnieniem.
 
 ## Źródła danych
 
@@ -22,12 +23,14 @@ System:
 | AlienVault OTX | raporty o zagrożeniach (teksty, IoC, malware, grupy APT) |
 | MITRE ATT&CK | nazwy i aliasy grup APT oraz rodzin malware (słownik) |
 | Tranco | lista najpopularniejszych domen (odróżnianie stron legalnych) |
+| URLhaus (abuse.ch) | adresy rozsyłające malware, czarne listy (sprawdzane na żywo) |
+| RDAP | data rejestracji domeny (sprawdzana na żywo przez agenta) |
 
 ## Wymagania
 
 - Python 3.13
 - Docker (baza Neo4j 5 Community)
-- darmowe klucze API: NVD (opcjonalny), abuse.ch, AlienVault OTX
+- darmowe klucze API: NVD (opcjonalny), abuse.ch, AlienVault OTX, Google Gemini (agent AI)
 
 ## Instalacja
 
@@ -46,7 +49,11 @@ OTX_API_KEY=
 NEO4J_URI=bolt://localhost:7687
 NEO4J_USER=neo4j
 NEO4J_PASSWORD=
+GEMINI_API_KEY=
 ```
+Klucz Gemini można utworzyć bezpłatnie na stronie https://aistudio.google.com/apikey.
+Opcjonalnie zmienną `GEMINI_MODEL` można wskazać model, od którego agent ma zaczynać
+(domyślnie najnowszy z listy w `src/agent/agent.py`).
 
 Uruchom bazę Neo4j (hasło takie jak w `.env`):
 ```powershell
@@ -87,22 +94,45 @@ python -m src.risk.evaluate_risk
 python -m src.db.load_risk
 ```
 
+Analiza strony i agent AI nie wymagają tego przetwarzania – sprawdzają strony na żywo.
+
 ## Panel
 
 ```powershell
 streamlit run app/Start.py
 ```
-Panel otwiera się pod adresem http://localhost:8501 i zawiera cztery strony:
+Panel otwiera się pod adresem http://localhost:8501 i zawiera sześć stron:
 - **Start** – podsumowanie danych i najgroźniejsze zagrożenia,
 - **Wyszukiwarka** – reputacja IP, domeny, URL, hasha lub CVE wraz z wyjaśnieniem wyniku,
 - **Ranking** – podatności według ryzyka z filtrami i eksportem do CSV,
-- **Graf** – interaktywny graf powiązań wokół wybranego obiektu.
+- **Graf** – interaktywny graf powiązań wokół wybranego obiektu,
+- **Analiza strony** – ocena zabezpieczeń dowolnej strony i jej reputacji w publicznych bazach zagrożeń,
+- **Agent** – agent AI sprawdza stronę w kilku źródłach i przygotowuje raport z werdyktem.
+
+## Agent AI
+
+Agent (`src/agent/`) korzysta z modelu Gemini. Model sam decyduje, których narzędzi użyć
+(DNS, wiek domeny, certyfikat HTTPS, bazy zagrożeń, pasywna analiza strony), waży wyniki
+i pisze raport z werdyktem (bezpieczna / podejrzana / złośliwa) oraz uzasadnieniem.
+Gdy model jest przeciążony lub niedostępny, agent automatycznie przechodzi do zapasowego.
+
+Można go też uruchomić z terminala:
+```powershell
+python -m src.agent.agent        # agent dla dwóch stron testowych
+python -m src.agent.tools        # same narzędzia, bez modelu AI
+python -m src.agent.lista_modeli # dostępne modele Gemini dla Twojego klucza
+```
+
+Uwaga: w darmowym planie Gemini przesłane dane mogą być wykorzystywane przez Google,
+dlatego nie należy sprawdzać agentem adresów zawierających poufne informacje.
 
 ## Testy
 
 ```powershell
-pytest -v
+pytest tests -v
 ```
+56 testów jednostkowych. Testy agenta działają bez internetu i bez klucza Gemini
+(korzystają z udawanego modelu).
 
 ## Struktura projektu
 
@@ -111,16 +141,19 @@ threat-risk/
 ├── app/                  panel Streamlit
 │   ├── Start.py          strona startowa
 │   ├── baza.py           wspólne połączenie z Neo4j
-│   └── pages/            wyszukiwarka, ranking, graf, analiza strony
+│   └── pages/            wyszukiwarka, ranking, graf, analiza strony, agent
 ├── src/
 │   ├── ingest/           pobieranie danych (NVD, EPSS/KEV, ThreatFox, OTX)
 │   ├── extract/          ekstrakcja encji (regex, słownik, spaCy) i jej ocena
 │   ├── model/            klasyfikator: TF-IDF, DistilBERT, porównanie
 │   ├── risk/             ryzyko CVE, reputacja IoC, ocena algorytmu
-│   ├── scan/             analiza stron WWW i sprawdzanie w publicznych bazach (opis: docs/analiza_stron.md)
-│   └── db/               ładowanie danych i wyników do Neo4j
+│   ├── db/               ładowanie danych i wyników do Neo4j
+│   ├── scan/             pasywna analiza stron i sprawdzanie w bazach zagrożeń
+│   └── agent/            agent AI: narzędzia i pętla z modelem Gemini
 ├── tests/                testy jednostkowe (pytest)
 ├── figures/              wykresy do sprawozdania
 ├── data/                 dane (nie są przechowywane w repozytorium)
 └── models/               wytrenowane modele (nie są przechowywane w repozytorium)
 ```
+
+This product uses the NVD API but is not endorsed or certified by the NVD.
