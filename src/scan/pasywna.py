@@ -1,15 +1,25 @@
 """Pasywna analiza struktury strony WWW – to samo, co widać w narzędziu „Zbadaj” przeglądarki.
 
-Wykonuje JEDNO zwykłe żądanie GET (tak jak przeglądarka przy wejściu na stronę)
-i ocenia wyłącznie to, co serwer sam odesłał: nagłówki, ciasteczka i kod HTML.
-Nie wysyła żadnych ładunków, nie zgaduje adresów, nie przeszukuje podstron.
+Wykonuje jedno zwykłe żądanie GET (tak jak przeglądarka przy wejściu na stronę)
+i ocenia wyłącznie to, co serwer sam odesłał: nagłówki, ciasteczka, kod HTML
+oraz certyfikat SSL/TLS. Nie wysyła żadnych ładunków, nie zgaduje adresów,
+nie przeszukuje podstron.
+
+Jeśli certyfikat jest niepoprawny (np. wygasł), stronę pobieramy drugi raz bez
+weryfikacji certyfikatu – tak jak użytkownik, który w przeglądarce kliknie
+„przejdź mimo to” – żeby ocenić resztę konfiguracji. Problem z certyfikatem
+i tak trafia na listę problemów.
 """
 import re
+import warnings
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
 import requests
+from urllib3.exceptions import InsecureRequestWarning
+
+from src.scan.certyfikat import sprawdz_certyfikat
 
 USER_AGENT = "Mozilla/5.0 (pasywna analiza naglowkow; projekt edukacyjny threat-risk)"
 TIMEOUT = 15
@@ -85,6 +95,7 @@ class Wynik:
     problemy: list = field(default_factory=list)
     technologie: list = field(default_factory=list)
     zaliczone: list = field(default_factory=list)
+    certyfikat: object = None   # WynikCertyfikatu z modułu certyfikat.py
 
     @property
     def ocena(self):
@@ -140,10 +151,12 @@ def normalizuj_adres(adres):
     return adres
 
 
-def pobierz(adres):
+def pobierz(adres, weryfikuj_certyfikat=True):
     """Jedno żądanie GET, jak zwykłe wejście na stronę. Zwraca (odpowiedź, html)."""
-    odp = requests.get(adres, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT,
-                       allow_redirects=True, stream=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", InsecureRequestWarning)
+        odp = requests.get(adres, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT,
+                           allow_redirects=True, stream=True, verify=weryfikuj_certyfikat)
     tresc = odp.raw.read(MAKS_ROZMIAR, decode_content=True)
     odp.close()
     kodowanie = odp.encoding or "utf-8"
@@ -329,11 +342,33 @@ def analizuj_odpowiedz(adres, adres_koncowy, status, naglowki, set_cookie, html)
     return wynik
 
 
-def analizuj(adres):
+def dodaj_certyfikat(wynik, cert):
+    """Dołącza wynik weryfikacji certyfikatu: jego problemy obniżają ocenę konfiguracji."""
+    wynik.certyfikat = cert
+    if cert.blad:
+        return  # nie udało się sprawdzić (np. przekroczony czas) – nie karzemy za to strony
+    wynik.problemy += [Problem(p.kategoria, p.waga, p.opis, p.zalecenie) for p in cert.problemy]
+    wynik.zaliczone += cert.zaliczone
+
+
+def analizuj(adres, sprawdzaj_certyfikat=True):
     try:
         adres = normalizuj_adres(adres)
-        odp, html = pobierz(adres)
-    except (requests.RequestException, ValueError) as e:
+    except ValueError as e:
         return Wynik(adres=adres, blad=str(e))
+    try:
+        odp, html = pobierz(adres)
+    except requests.exceptions.SSLError:
+        # certyfikat odrzucony – pobieramy jeszcze raz bez weryfikacji, żeby ocenić resztę strony
+        try:
+            odp, html = pobierz(adres, weryfikuj_certyfikat=False)
+        except requests.RequestException as e:
+            return Wynik(adres=adres, blad=str(e))
+    except requests.RequestException as e:
+        return Wynik(adres=adres, blad=str(e))
+
     set_cookie = odp.raw.headers.getlist("Set-Cookie") if hasattr(odp.raw.headers, "getlist") else []
-    return analizuj_odpowiedz(adres, odp.url, odp.status_code, dict(odp.headers), set_cookie, html)
+    wynik = analizuj_odpowiedz(adres, odp.url, odp.status_code, dict(odp.headers), set_cookie, html)
+    if sprawdzaj_certyfikat and wynik.adres_koncowy.lower().startswith("https://"):
+        dodaj_certyfikat(wynik, sprawdz_certyfikat(wynik.adres_koncowy))
+    return wynik

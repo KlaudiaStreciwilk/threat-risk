@@ -88,6 +88,59 @@ def pokaz_bazy(b):
                      column_config={"Link": st.column_config.LinkColumn(display_text="otwórz")})
 
 
+def certyfikat_krotko(w):
+    """Jedna komórka tabeli porównawczej, np. '✅ 68 dni, TLS 1.3'."""
+    c = w.certyfikat
+    if w.blad:
+        return "–"
+    if c is None:
+        return "brak (strona bez HTTPS)"
+    if c.blad:
+        return "nie sprawdzono"
+    if any(p.waga == "wysokie" for p in c.problemy):
+        ikona = "❌"
+    elif c.problemy:
+        ikona = "⚠️"
+    else:
+        ikona = "✅"
+    waznosc = f"{c.dni_do_wygasniecia} dni" if c.dni_do_wygasniecia >= 0 else "wygasł"
+    return f"{ikona} {waznosc}, {(c.tls or '?').replace('TLSv', 'TLS ')}"
+
+
+def pokaz_certyfikat(c):
+    """Sekcja: szczegóły certyfikatu SSL/TLS strony."""
+    st.markdown("#### Certyfikat SSL/TLS")
+    if c is None:
+        st.caption("Strona nie używa HTTPS, więc nie ma certyfikatu do sprawdzenia.")
+        return
+    if c.blad:
+        st.warning(f"Nie udało się sprawdzić certyfikatu: {c.blad}")
+        return
+
+    k = st.columns(4)
+    k[0].metric("Zaufany przez przeglądarki", "TAK" if c.zaufany else "NIE")
+    k[1].metric("Ważny jeszcze", f"{c.dni_do_wygasniecia} dni" if c.dni_do_wygasniecia >= 0 else "wygasł",
+                help=f"od {c.wazny_od} do {c.wazny_do}")
+    k[2].metric("Protokół", (c.tls or "–").replace("TLSv", "TLS "))
+    k[3].metric("Pasuje do domeny", "TAK" if c.pasuje_do_domeny else "NIE")
+
+    if not c.zaufany and c.powod_odrzucenia:
+        st.error(f"Przeglądarka odrzuci ten certyfikat: {c.powod_odrzucenia}")
+
+    nazwy = ", ".join(c.nazwy[:10]) + (f" (i {len(c.nazwy) - 10} innych)" if len(c.nazwy) > 10 else "")
+    st.dataframe(pd.DataFrame([
+        ("Wystawca", c.wystawca),
+        ("Wystawiony dla", c.podmiot),
+        ("Domeny w certyfikacie", nazwy or "–"),
+        ("Ważny od – do", f"{c.wazny_od} – {c.wazny_do} ({c.okres_waznosci_dni} dni)"),
+        ("Klucz", c.klucz),
+        ("Algorytm podpisu", c.algorytm_podpisu),
+        ("Szyfr", c.szyfr or "–"),
+        ("Samopodpisany", "tak" if c.samopodpisany else "nie"),
+    ], columns=["Cecha", "Wartość"]), hide_index=True, width="stretch")
+    st.caption("Problemy z certyfikatem są ujęte w liście problemów poniżej i obniżają ocenę konfiguracji.")
+
+
 def cve_dla_produktow(produkty):
     """Tylko odczyt z Neo4j: podatności z bazy dotyczące wykrytych produktów."""
     return zapytanie("""
@@ -114,12 +167,12 @@ def ocena_slownie(ocena):
 st.title("🧭 Pasywna analiza strony")
 st.write(
     "Sprawdza to, co widać w narzędziu **Zbadaj** przeglądarki: nagłówki bezpieczeństwa, ciasteczka, "
-    "formularze, ładowane skrypty i wersje użytych technologii. Wpisz jeden lub kilka adresów, "
-    "każdy w osobnej linii, żeby je porównać."
+    "formularze, ładowane skrypty, wersje użytych technologii oraz **certyfikat SSL/TLS**. "
+    "Wpisz jeden lub kilka adresów, każdy w osobnej linii, żeby je porównać."
 )
 st.info(
-    "Analiza jest **pasywna**: wykonuje jedno zwykłe wejście na stronę (żądanie GET), tak jak przeglądarka. "
-    "Nie wysyła ataków, nie zgaduje ukrytych adresów i nie przegląda podstron. "
+    "Analiza jest **pasywna**: wykonuje jedno zwykłe wejście na stronę (żądanie GET) i odczytuje certyfikat "
+    "HTTPS, tak jak przeglądarka. Nie wysyła ataków, nie zgaduje ukrytych adresów i nie przegląda podstron. "
     "Wynik pokazuje słabe punkty konfiguracji, a nie potwierdzone włamanie.",
     icon="ℹ️",
 )
@@ -132,7 +185,7 @@ if start:
     if not adresy:
         st.warning("Wpisz co najmniej jeden adres.")
         st.stop()
-    with st.spinner("Pobieram strony i sprawdzam publiczne bazy..."):
+    with st.spinner("Pobieram strony, sprawdzam certyfikaty i publiczne bazy..."):
         st.session_state["wyniki"] = [analiza(a) for a in adresy]
         st.session_state["bazy"] = [bazy(a) for a in adresy]
 
@@ -153,6 +206,7 @@ for w, b in zip(wyniki, wyniki_baz):
         "Reputacja zagrożenia (0–100)": f"{etykieta_poziomu(rep['poziom'])} {rep['reputacja']:.0f}" if rep else "brak zgłoszeń",
         "Czarne listy": ", ".join(b["urlhaus"]["czarne_listy"]) if b["urlhaus"] and b["urlhaus"]["czarne_listy"] else "–",
         "HTTPS": "–" if w.blad else ("✅" if w.adres_koncowy.startswith("https://") else "❌"),
+        "Certyfikat": certyfikat_krotko(w),
         "🔴 wysokie": zlicz["wysokie"],
         "🟠 średnie": zlicz["średnie"],
         "🟡 niskie": zlicz["niskie"],
@@ -162,7 +216,8 @@ for w, b in zip(wyniki, wyniki_baz):
 st.dataframe(pd.DataFrame(wiersze), hide_index=True, width="stretch")
 st.caption("**Ocena konfiguracji** – jak dobrze strona jest zabezpieczona (100 minus punkty za problemy: "
            "wysokie 15, średnie 8, niskie 3); im wyżej, tym lepiej. **Reputacja zagrożenia** – jak bardzo "
-           "domena jest podejrzana według publicznych baz; im wyżej, tym gorzej.")
+           "domena jest podejrzana według publicznych baz; im wyżej, tym gorzej. **Certyfikat** – ✅ bez "
+           "problemów, ⚠️ drobne uwagi, ❌ poważny problem; liczba dni do wygaśnięcia i wersja protokołu TLS.")
 
 # ============================ Szczegóły ============================
 baza_ok = czy_baza_dziala()
@@ -182,6 +237,8 @@ for zakladka, w, b in zip(zakladki, wyniki, wyniki_baz):
         k1.metric("Ocena konfiguracji", w.ocena)
         k2.metric("Kod odpowiedzi", w.status)
         k3.metric("Znalezione problemy", len(w.problemy))
+
+        pokaz_certyfikat(w.certyfikat)
 
         st.markdown("#### Problemy")
         if w.problemy:
