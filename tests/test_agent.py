@@ -121,6 +121,14 @@ def test_przechodzi_do_zapasowego_modelu(przygotuj):
     assert wynik["model"] == drugi
 
 
+@pytest.mark.parametrize("kod", [500, 504])
+def test_blad_serwera_lub_przekroczony_czas_tez_jest_pomijany(przygotuj, kod):
+    # 504 = model nie odpowiedział w wyznaczonym czasie (wykryte podczas pomiarów wydajności)
+    pierwszy, drugi = agent.MODELE[0], agent.MODELE[1]
+    przygotuj([raport()], przeciazone={pierwszy: kod})
+    assert agent.zbadaj_strone("x.pl")["model"] == drugi
+
+
 def test_wycofany_model_404_tez_jest_pomijany(przygotuj):
     pierwszy, drugi = agent.MODELE[0], agent.MODELE[1]
     przygotuj([raport()], przeciazone={pierwszy: 404})
@@ -157,6 +165,7 @@ def test_host_i_domena_z_adresu():
     assert tools._host("przyklad.pl") == "przyklad.pl"
     assert tools._domena("https://www.sklep.przyklad.pl/strona") == "przyklad.pl"
     assert tools._domena("a.b.example.co.uk") == "example.co.uk"
+    assert tools._domena("https://gov.pl/web") == "gov.pl"   # domena będąca jednocześnie końcówką
 
 
 def test_dns_nieistniejaca_domena(monkeypatch):

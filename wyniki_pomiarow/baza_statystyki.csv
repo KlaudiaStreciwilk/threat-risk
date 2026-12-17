@@ -1,0 +1,8 @@
+﻿zapytanie,n,min,max,srednia,mediana,odch_std,pierwsze_ms,srednio_wierszy
+Wyszukiwarka – wskaźnik IoC,20,12.0,225.4,32.185,20.15,47.072,1063.1,1.0
+Wyszukiwarka – raporty dla IoC,20,10.8,544.3,44.935,16.75,117.919,645.2,1.0
+Wyszukiwarka – podatność CVE,20,11.9,30.6,14.94,14.15,3.898,394.2,1.0
+Wyszukiwarka – podobne wyniki (CONTAINS),20,54.0,204.9,104.98,94.45,45.26,752.6,5.0
+Ranking – wszystkie ocenione podatności,20,1248.7,1913.1,1506.28,1465.85,209.736,2239.7,17136.0
+Graf – powiązania 2. stopnia (maks. 80 ścieżek),20,36.9,123.3,62.875,55.9,22.271,375.8,79.0
+Start – liczba obiektów każdego typu,20,18.0,147.1,48.06,30.75,41.481,221.7,8.0

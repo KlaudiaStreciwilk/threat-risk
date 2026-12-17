@@ -75,7 +75,7 @@ def _zapytaj(client, modele, rozmowa, config):
             return model, client.models.generate_content(
                 model=model, contents=rozmowa, config=config)
         except errors.APIError as e:
-            if e.code not in (404, 429, 503):
+            if e.code not in (404, 429, 500, 503, 504):
                 raise  # inne błędy (np. zły klucz) pokazujemy od razu
             print(f"  [{model} niedostępny ({e.code}), próbuję następnego]")
             ostatni_blad = e

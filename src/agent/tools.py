@@ -29,6 +29,8 @@ def _host(adres: str) -> str:
 def _domena(adres: str) -> str:
     """'www.sklep.przyklad.pl' -> 'przyklad.pl'"""
     e = tldextract.extract(_host(adres))
+    if not e.domain:      # adres sam jest końcówką domeny, np. gov.pl lub com.pl
+        return e.suffix
     return f"{e.domain}.{e.suffix}" if e.suffix else e.domain
 
 
