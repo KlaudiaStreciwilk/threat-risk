@@ -1,6 +1,6 @@
 ﻿strona,czas_s,czas_narzedzi_s,czas_modelu_s,liczba_narzedzi,model,blad
-google.com,60.4,,,,,"ServerError: 504 DEADLINE_EXCEEDED. {'error': {'code': 504, 'message': 'Deadline expired before operation could complete"
-wikipedia.org,111.6,,,,,"ServerError: 504 DEADLINE_EXCEEDED. {'error': {'code': 504, 'message': 'Deadline expired before operation could complete"
-github.com,100.6,,,,,"ServerError: 504 DEADLINE_EXCEEDED. {'error': {'code': 504, 'message': 'Deadline expired before operation could complete"
-microsoft.com,60.2,,,,,"ServerError: 504 DEADLINE_EXCEEDED. {'error': {'code': 504, 'message': 'Deadline expired before operation could complete"
-amazon.com,60.2,,,,,"ServerError: 504 DEADLINE_EXCEEDED. {'error': {'code': 504, 'message': 'Deadline expired before operation could complete"
+google.com,202.3,6.0,196.2,5,gemini-3.5-flash-lite,
+wikipedia.org,12.4,6.2,6.3,5,gemini-3.5-flash-lite,
+github.com,18.0,6.1,11.9,5,gemini-3.5-flash-lite,
+microsoft.com,14.5,7.1,7.4,5,gemini-3.5-flash-lite,
+amazon.com,15.3,7.8,7.4,5,gemini-3.5-flash-lite,
