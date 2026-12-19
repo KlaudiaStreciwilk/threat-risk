@@ -18,3 +18,6 @@ __pycache__/
 # Ustawienia edytora
 .vscode/
 models/
+
+data_kopia/
+neo4j_kopia.tgz
