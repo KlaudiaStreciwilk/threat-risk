@@ -13,7 +13,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import ExtensionOID, NameOID
 
-TIMEOUT = 10
+TIMEOUT = 15
+PROBY = 2  # przy przekroczeniu czasu próbujemy jeszcze raz (serwery bywają chwilowo wolne)
 STARE_TLS = {"SSLv2", "SSLv3", "TLSv1", "TLSv1.1"}
 SLABE_PODPISY = {"md5", "sha1"}
 MAKS_OKRES_DNI = 398  # tyle maksymalnie akceptują przeglądarki dla certyfikatów publicznych
@@ -32,7 +33,7 @@ class WynikCertyfikatu:
     host: str
     port: int = 443
     blad: str | None = None             # nie udało się połączyć przez HTTPS
-    zaufany: bool | None = None         # czy przeglądarka zaakceptuje certyfikat
+    zaufany: bool | None = None         # czy przeglądarka zaakceptuje certyfikat (None = nie sprawdzono)
     powod_odrzucenia: str | None = None
     wystawca: str | None = None
     podmiot: str | None = None
@@ -126,6 +127,16 @@ def _polacz(host: str, port: int, weryfikuj: bool):
             return s.getpeercert(binary_form=True), s.version(), szyfr[0] if szyfr else None
 
 
+def _polacz_z_ponowieniem(host: str, port: int, weryfikuj: bool):
+    """Jak _polacz, ale przy przekroczeniu czasu próbuje ponownie."""
+    for proba in range(PROBY):
+        try:
+            return _polacz(host, port, weryfikuj)
+        except TimeoutError:
+            if proba == PROBY - 1:
+                raise
+
+
 # ============================ Ocena certyfikatu ============================
 def ocen(w: WynikCertyfikatu, cert: x509.Certificate, teraz: datetime | None = None):
     """Uzupełnia wynik o dane certyfikatu oraz listę problemów i zaliczonych sprawdzeń.
@@ -207,18 +218,23 @@ def sprawdz_certyfikat(adres: str, teraz: datetime | None = None) -> WynikCertyf
     host, port = _host_port(adres)
     w = WynikCertyfikatu(host=host, port=port)
     try:
-        der, w.tls, w.szyfr = _polacz(host, port, weryfikuj=False)
-    except (OSError, ssl.SSLError) as e:
+        der, w.tls, w.szyfr = _polacz_z_ponowieniem(host, port, weryfikuj=False)
+    except TimeoutError:
+        w.blad = f"serwer nie odpowiedział w ciągu {TIMEOUT} s (próbowano {PROBY} razy)"
+        return w
+    except OSError as e:  # obejmuje też błędy SSL
         w.blad = f"nie udało się nawiązać połączenia HTTPS: {e}"
         return w
 
     try:
-        _polacz(host, port, weryfikuj=True)  # tak, jak zrobiłaby to przeglądarka
+        _polacz_z_ponowieniem(host, port, weryfikuj=True)  # tak, jak zrobiłaby to przeglądarka
         w.zaufany = True
     except ssl.SSLCertVerificationError as e:
         w.zaufany, w.powod_odrzucenia = False, e.verify_message
-    except (OSError, ssl.SSLError) as e:
+    except ssl.SSLError as e:          # np. serwer z protokołem, którego przeglądarka nie przyjmie
         w.zaufany, w.powod_odrzucenia = False, str(e)
+    except OSError:                    # przekroczony czas lub zerwane połączenie – to nie odrzucenie
+        w.zaufany = None
 
     return ocen(w, x509.load_der_x509_certificate(der), teraz)
 

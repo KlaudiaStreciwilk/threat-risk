@@ -261,3 +261,52 @@ def test_strona_bez_https_nie_sprawdza_certyfikatu(monkeypatch):
     w = pasywna.analizuj("http://przyklad.pl")
     assert w.certyfikat is None
     assert any("bez HTTPS" in p.opis for p in w.problemy)
+
+
+# ============================ Przekroczenie czasu (wolny serwer) ============================
+import src.scan.certyfikat as modul_certyfikatu
+
+
+def _der(cert):
+    return cert.public_bytes(serialization.Encoding.DER)
+
+
+def test_przekroczony_czas_przy_sprawdzaniu_zaufania_to_nie_odrzucenie(monkeypatch):
+    cert = certyfikat(domeny=("przyklad.pl",))[0]
+
+    def udawane_polacz(host, port, weryfikuj):
+        if weryfikuj:
+            raise TimeoutError("_ssl.c:1001: The handshake operation timed out")
+        return _der(cert), "TLSv1.3", "TLS_AES_256_GCM_SHA384"
+
+    monkeypatch.setattr(modul_certyfikatu, "_polacz", udawane_polacz)
+    w = sprawdz_certyfikat("https://przyklad.pl", teraz=TERAZ)
+    assert w.blad is None
+    assert w.zaufany is None                       # nie sprawdzono, a nie „odrzucony”
+    assert not any("nie zaufa" in p.opis for p in w.problemy)
+
+
+def test_ponowienie_po_przekroczeniu_czasu(monkeypatch):
+    cert = certyfikat(domeny=("przyklad.pl",))[0]
+    wywolania = []
+
+    def udawane_polacz(host, port, weryfikuj):
+        wywolania.append(weryfikuj)
+        if len(wywolania) == 1:                    # pierwsza próba – serwer nie zdążył
+            raise TimeoutError("timed out")
+        return _der(cert), "TLSv1.3", "TLS_AES_256_GCM_SHA384"
+
+    monkeypatch.setattr(modul_certyfikatu, "_polacz", udawane_polacz)
+    w = sprawdz_certyfikat("https://przyklad.pl", teraz=TERAZ)
+    assert w.blad is None and w.zaufany is True
+    assert wywolania == [False, False, True]       # powtórzona tylko nieudana próba
+
+
+def test_serwer_nie_odpowiada_wcale(monkeypatch):
+    def zawsze_za_wolno(host, port, weryfikuj):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(modul_certyfikatu, "_polacz", zawsze_za_wolno)
+    w = sprawdz_certyfikat("https://przyklad.pl")
+    assert "nie odpowiedział" in w.blad
+    assert w.problemy == []

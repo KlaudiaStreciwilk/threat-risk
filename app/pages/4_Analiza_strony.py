@@ -118,13 +118,16 @@ def pokaz_certyfikat(c):
         return
 
     k = st.columns(4)
-    k[0].metric("Zaufany przez przeglądarki", "TAK" if c.zaufany else "NIE")
+    k[0].metric("Zaufany przez przeglądarki",
+                {True: "TAK", False: "NIE"}.get(c.zaufany, "nie sprawdzono"),
+                help=None if c.zaufany is not None else
+                "Serwer nie odpowiedział na połączenie sprawdzające zaufanie (przekroczony czas).")
     k[1].metric("Ważny jeszcze", f"{c.dni_do_wygasniecia} dni" if c.dni_do_wygasniecia >= 0 else "wygasł",
                 help=f"od {c.wazny_od} do {c.wazny_do}")
     k[2].metric("Protokół", (c.tls or "–").replace("TLSv", "TLS "))
     k[3].metric("Pasuje do domeny", "TAK" if c.pasuje_do_domeny else "NIE")
 
-    if not c.zaufany and c.powod_odrzucenia:
+    if c.zaufany is False and c.powod_odrzucenia:
         st.error(f"Przeglądarka odrzuci ten certyfikat: {c.powod_odrzucenia}")
 
     nazwy = ", ".join(c.nazwy[:10]) + (f" (i {len(c.nazwy) - 10} innych)" if len(c.nazwy) > 10 else "")
