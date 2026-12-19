@@ -10,7 +10,8 @@ System:
 - zapisuje zagrożenia i powiązania między nimi w grafowej bazie Neo4j,
 - wylicza dynamiczne ryzyko podatności i reputację wskaźników kompromitacji (0–100),
 - prezentuje wyniki w interaktywnym panelu (Streamlit),
-- ocenia dowolną stronę WWW: pasywna analiza zabezpieczeń oraz agent AI (Gemini), który sam wybiera źródła i pisze raport z uzasadnieniem.
+- ocenia dowolną stronę WWW: pasywna analiza zabezpieczeń z weryfikacją certyfikatu SSL/TLS oraz agent AI (Gemini), który sam wybiera źródła i pisze raport z uzasadnieniem,
+- zawiera narzędzia do oceny samego systemu: pomiary czasu, kontrolę wycieku danych w klasyfikatorze oraz porównanie reputacji z VirusTotal i AbuseIPDB.
 
 ## Źródła danych
 
@@ -25,12 +26,14 @@ System:
 | Tranco | lista najpopularniejszych domen (odróżnianie stron legalnych) |
 | URLhaus (abuse.ch) | adresy rozsyłające malware, czarne listy (sprawdzane na żywo) |
 | RDAP | data rejestracji domeny (sprawdzana na żywo przez agenta) |
+| VirusTotal, AbuseIPDB | niezależna ocena reputacji (tylko do porównania z naszym algorytmem) |
 
 ## Wymagania
 
 - Python 3.13
 - Docker (baza Neo4j 5 Community)
-- darmowe klucze API: NVD (opcjonalny), abuse.ch, AlienVault OTX, Google Gemini (agent AI)
+- darmowe klucze API: NVD (opcjonalny), abuse.ch, AlienVault OTX, Google Gemini (agent AI),
+  VirusTotal i AbuseIPDB (opcjonalne – tylko do porównania reputacji)
 
 ## Instalacja
 
@@ -50,6 +53,8 @@ NEO4J_URI=bolt://localhost:7687
 NEO4J_USER=neo4j
 NEO4J_PASSWORD=
 GEMINI_API_KEY=
+VT_API_KEY=
+ABUSEIPDB_API_KEY=
 ```
 Klucz Gemini można utworzyć bezpłatnie na stronie https://aistudio.google.com/apikey.
 Opcjonalnie zmienną `GEMINI_MODEL` można wskazać model, od którego agent ma zaczynać
@@ -106,7 +111,7 @@ Panel otwiera się pod adresem http://localhost:8501 i zawiera sześć stron:
 - **Wyszukiwarka** – reputacja IP, domeny, URL, hasha lub CVE wraz z wyjaśnieniem wyniku,
 - **Ranking** – podatności według ryzyka z filtrami i eksportem do CSV,
 - **Graf** – interaktywny graf powiązań wokół wybranego obiektu,
-- **Analiza strony** – ocena zabezpieczeń dowolnej strony i jej reputacji w publicznych bazach zagrożeń,
+- **Analiza strony** – ocena zabezpieczeń dowolnej strony (nagłówki, ciasteczka, formularze, technologie, certyfikat SSL/TLS) i jej reputacji w publicznych bazach zagrożeń,
 - **Agent** – agent AI sprawdza stronę w kilku źródłach i przygotowuje raport z werdyktem.
 
 ## Agent AI
@@ -126,13 +131,27 @@ python -m src.agent.lista_modeli # dostępne modele Gemini dla Twojego klucza
 Uwaga: w darmowym planie Gemini przesłane dane mogą być wykorzystywane przez Google,
 dlatego nie należy sprawdzać agentem adresów zawierających poufne informacje.
 
+## Ocena systemu
+
+```powershell
+python -m src.pomiary.czas strony          # czas analizy 20 stron (min., maks., średnia, mediana)
+python -m src.pomiary.czas baza            # czas zapytań do Neo4j
+python -m src.pomiary.czas agent           # czas pracy agenta AI
+python -m src.pomiary.czas etl             # czas całego potoku (pobiera NOWE dane!)
+python -m src.model.kontrola_wycieku       # kontrola wycieku danych w klasyfikatorze
+python -m src.risk.porownanie_reputacji    # porównanie reputacji z VirusTotal i AbuseIPDB (ok. 15 min)
+python -m src.scan.certyfikat              # weryfikacja certyfikatów na stronach testowych badssl.com
+```
+Wyniki pomiarów trafiają do `wyniki_pomiarow/`, a wykresy do `figures/`.
+
 ## Testy
 
 ```powershell
 pytest tests -v
 ```
-56 testów jednostkowych. Testy agenta działają bez internetu i bez klucza Gemini
-(korzystają z udawanego modelu).
+99 testów jednostkowych. Testy agenta, certyfikatów i porównania reputacji działają bez
+internetu i bez kluczy API (korzystają z udawanego modelu, certyfikatów generowanych
+w teście i lokalnego serwera HTTPS).
 
 ## Struktura projektu
 
@@ -145,11 +164,12 @@ threat-risk/
 ├── src/
 │   ├── ingest/           pobieranie danych (NVD, EPSS/KEV, ThreatFox, OTX)
 │   ├── extract/          ekstrakcja encji (regex, słownik, spaCy) i jej ocena
-│   ├── model/            klasyfikator: TF-IDF, DistilBERT, porównanie
-│   ├── risk/             ryzyko CVE, reputacja IoC, ocena algorytmu
+│   ├── model/            klasyfikator: TF-IDF, DistilBERT, porównanie, kontrola wycieku
+│   ├── risk/             ryzyko CVE, reputacja IoC, ocena algorytmu, porównanie z VirusTotal
 │   ├── db/               ładowanie danych i wyników do Neo4j
-│   ├── scan/             pasywna analiza stron i sprawdzanie w bazach zagrożeń
-│   └── agent/            agent AI: narzędzia i pętla z modelem Gemini
+│   ├── scan/             pasywna analiza stron, certyfikaty SSL/TLS, bazy zagrożeń
+│   ├── agent/            agent AI: narzędzia i pętla z modelem Gemini
+│   └── pomiary/          pomiary czasu działania systemu
 ├── tests/                testy jednostkowe (pytest)
 ├── figures/              wykresy do sprawozdania
 ├── data/                 dane (nie są przechowywane w repozytorium)
