@@ -1,0 +1,16 @@
+﻿etap,krok,czas_s,czas_min,status
+1. Pobieranie danych,NVD,117.3,1.96,OK
+1. Pobieranie danych,EPSS i CISA KEV,346.4,5.77,OK
+1. Pobieranie danych,ThreatFox,6.3,0.11,OK
+1. Pobieranie danych,AlienVault OTX,39.7,0.66,OK
+2. Baza grafowa,Ładowanie grafu,39.0,0.65,OK
+3. Ekstrakcja encji,Budowa słownika,8.3,0.14,OK
+3. Ekstrakcja encji,Ekstrakcja (NER),51.2,0.85,OK
+3. Ekstrakcja encji,Ocena ekstrakcji,10.2,0.17,OK
+3. Ekstrakcja encji,Ładowanie raportów,13.1,0.22,OK
+4. Klasyfikator,Przygotowanie danych,11.9,0.2,OK
+4. Klasyfikator,Model TF-IDF,8.6,0.14,OK
+5. Ryzyko i reputacja,Ryzyko CVE,3.5,0.06,OK
+5. Ryzyko i reputacja,Reputacja IoC,9.5,0.16,OK
+5. Ryzyko i reputacja,Ocena algorytmu,9.1,0.15,OK
+5. Ryzyko i reputacja,Zapis wyników do bazy,15.5,0.26,OK

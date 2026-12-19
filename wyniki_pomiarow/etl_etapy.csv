@@ -1,0 +1,6 @@
+﻿etap,czas_s,czas_min,udzial_proc
+1. Pobieranie danych,509.7,8.49,73.9
+2. Baza grafowa,39.0,0.65,5.7
+3. Ekstrakcja encji,82.8,1.38,12.0
+4. Klasyfikator,20.5,0.34,3.0
+5. Ryzyko i reputacja,37.6,0.63,5.5
